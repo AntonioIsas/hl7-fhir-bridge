@@ -200,11 +200,17 @@ cython_debug/
 .abstra/
 
 # Visual Studio Code
-#   Visual Studio Code specific template is maintained in a separate VisualStudioCode.gitignore that
-#   can be found at https://github.com/github/gitignore/blob/main/Global/VisualStudioCode.gitignore
-#   and can be added to the global gitignore or merged into this file. However, if you prefer, you
-#   could uncomment the following to ignore the entire vscode folder
-# .vscode/
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+!.vscode/*.code-snippets
+!*.code-workspace
+
+# Built Visual Studio Code Extensions
+*.vsix
+
 # Temporary file for partial code execution
 tempCodeRunnerFile.py
 
@@ -221,3 +227,13 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Local Docker data (Kafka, Postgres/HAPI volumes if you bind-mount them)
+data/
+volumes/
+
+# Synthea bulk output (commit only the small, curated fixtures in tests/fixtures/)
+synthea/output/
+
+# Load test results
+loadtest/results/
