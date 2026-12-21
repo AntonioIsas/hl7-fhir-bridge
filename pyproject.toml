@@ -31,6 +31,7 @@ packages = ["src/hl7_fhir_bridge"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = ["--strict-markers", "--strict-config", "--import-mode=importlib"]
+pythonpath = ["."]
 
 [tool.ruff]
 line-length = 100
