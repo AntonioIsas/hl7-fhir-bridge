@@ -1,5 +1,6 @@
 """Spec for MLLP framing: ``<VT> payload <FS><CR>``."""
 
+import time
 from collections.abc import Callable
 
 import pytest
@@ -81,3 +82,55 @@ def test_payload_bytes_are_not_decoded(encoding: str) -> None:
     payload = "PID|1||||Muñoz^José\r".encode(encoding)
 
     assert MllpDecoder().feed(VT + payload + FS + CR) == [payload]
+
+
+# Malformed input
+
+
+def test_payload_may_start_with_cr() -> None:
+    decoder = MllpDecoder()
+
+    assert decoder.feed(VT + CR) == []
+    assert decoder.feed(ONE + FS + CR) == [CR + ONE]
+
+
+def test_empty_frame() -> None:
+    assert MllpDecoder().feed(VT + FS + CR) == [b""]
+
+
+def test_bytes_outside_a_frame_are_ignored() -> None:
+    wire = b"junk\r\n" + VT + ONE + FS + CR + b"\r\n" + VT + TWO + FS + CR
+
+    assert MllpDecoder().feed(wire) == [ONE, TWO]
+
+
+def test_fs_without_cr_is_part_of_the_payload() -> None:
+    assert MllpDecoder().feed(VT + b"a" + FS + b"b" + FS + CR) == [b"a" + FS + b"b"]
+
+
+@pytest.mark.parametrize("split", [False, True], ids=["one-read", "two-reads"])
+def test_second_start_marker_inside_a_frame_is_an_error(split: bool) -> None:
+    """ValueError or a subclass of it."""
+    first, second = VT + ONE, VT + TWO + FS + CR
+    decoder = MllpDecoder()
+
+    with pytest.raises(ValueError):
+        if split:
+            decoder.feed(first)
+            decoder.feed(second)
+        else:
+            decoder.feed(first + second)
+
+
+def test_large_message_is_decoded_quickly() -> None:
+    """Time must grow in line with size: a slow decoder stalls every connection."""
+    payload = b"x" * (512 * 1024)
+    wire = VT + payload + FS + CR
+    decoder = MllpDecoder()
+
+    started = time.perf_counter()
+    received = [m for i in range(0, len(wire), 4096) for m in decoder.feed(wire[i : i + 4096])]
+    elapsed = time.perf_counter() - started
+
+    assert received == [payload]
+    assert elapsed < 1
