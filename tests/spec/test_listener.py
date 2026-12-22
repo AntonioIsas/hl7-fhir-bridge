@@ -5,12 +5,14 @@ The client framing below is written separately from the bridge's, on purpose.
 """
 
 import socket
+import threading
 import time
 from collections.abc import Callable
 
 import pytest
 
-from tests.spec.harness import Address, FakeKafka
+from hl7_fhir_bridge.config import Settings
+from tests.spec.harness import Address, FakeKafka, run_listener
 
 VT = b"\x0b"
 END = b"\x1c\r"
@@ -38,11 +40,15 @@ def read_ack(conn: socket.socket) -> bytes:
     return data[1 : -len(END)]
 
 
+def segment(ack: bytes, name: str) -> list[str]:
+    """Return the fields of an ACK's segment, so that [1] is e.g. MSA-1."""
+    text = ack.decode("ascii")
+    return next(s for s in text.split("\r") if s.startswith(name)).split(text[3])
+
+
 def msa(ack: bytes) -> list[str]:
     """Return the MSA fields of an ACK: [1] is the code, [2] the echoed control ID."""
-    text = ack.decode("ascii")
-    segment = next(s for s in text.split("\r") if s.startswith("MSA"))
-    return segment.split(text[3])
+    return segment(ack, "MSA")
 
 
 def is_closed(conn: socket.socket, wait: float = 3.0) -> bool:
@@ -132,6 +138,35 @@ def test_a03_is_stored_and_accepted(address: Address, kafka: FakeKafka, admit: b
     assert kafka.messages == [discharge]
 
 
+def test_message_is_stored_exactly_as_received(
+    address: Address, kafka: FakeKafka, admit: bytes
+) -> None:
+    message = admit.replace(b"Testpatient", "Muñoz".encode("latin-1"))
+    assert message != admit
+
+    with connect(address) as conn:
+        assert_still_open(conn, message)
+
+    assert kafka.messages == [message]
+
+
+@pytest.mark.parametrize("settings", [{"kafka_write_timeout_seconds": 5.0}], indirect=True)
+def test_waiting_for_kafka_does_not_block_other_connections(
+    address: Address, kafka: FakeKafka, admit: bytes
+) -> None:
+    kafka.hold()
+
+    with connect(address) as waiting, connect(address) as other:
+        send(waiting, admit)
+        assert kafka.write_started.wait(timeout=3)
+
+        send(other, with_type(admit, b"ADT^A02^ADT_A02"))  # answered without Kafka
+        assert msa(read_ack(other))[1] == "AR"
+
+        kafka.release()
+        assert msa(read_ack(waiting))[1] == "AA"
+
+
 def test_idle_connection_stays_open(address: Address, admit: bytes) -> None:
     """The frame timeout applies to an unfinished message, not to a quiet connection."""
     with connect(address) as conn:
@@ -186,6 +221,17 @@ def test_unacceptable_msh_is_rejected(
     assert kafka.messages == [admit]
 
 
+def test_missing_control_id_is_rejected(address: Address, kafka: FakeKafka, admit: bytes) -> None:
+    with connect(address) as conn:
+        send(conn, admit.replace(b"SYN00001", b""))
+        ack = read_ack(conn)
+        assert msa(ack)[1:3] == ["AR", ""]
+        assert segment(ack, "ERR")[3].split("^")[0] == "101"  # required field missing
+        assert_still_open(conn, admit)
+
+    assert kafka.messages == [admit]
+
+
 def test_kafka_down_is_rejected_and_a_retry_succeeds(
     address: Address, kafka: FakeKafka, admit: bytes
 ) -> None:
@@ -222,9 +268,14 @@ def test_unconfirmed_write_is_rejected_after_the_timeout(
 # Broken input: the connection is closed
 
 
-def test_unreadable_msh_is_rejected_then_closed(address: Address, kafka: FakeKafka) -> None:
+@pytest.mark.parametrize(
+    "message", [b"this is not HL7\r", b"BHS|^~\\&|APP\r"], ids=["garbage", "batch-without-msh"]
+)
+def test_unreadable_msh_is_rejected_then_closed(
+    address: Address, kafka: FakeKafka, message: bytes
+) -> None:
     with connect(address) as conn:
-        send(conn, b"this is not HL7\r")
+        send(conn, message)
         assert msa(read_ack(conn))[1] == "AR"
         assert is_closed(conn)
 
@@ -239,6 +290,16 @@ def test_message_over_the_size_limit_closes_the_connection(
     with connect(address) as conn:
         conn.sendall(VT + b"MSH|" + b"x" * 2048)  # limit is 1024 bytes; no end marker
         assert is_closed(conn, wait=2)
+
+    assert kafka.messages == []
+
+
+def test_start_marker_inside_a_message_closes_the_connection(
+    address: Address, kafka: FakeKafka, admit: bytes
+) -> None:
+    with connect(address) as conn:
+        conn.sendall(VT + admit[:50] + VT + admit + END)
+        assert is_closed(conn)
 
     assert kafka.messages == []
 
@@ -268,3 +329,46 @@ def test_frame_timeout_counts_from_the_start_of_the_message(address: Address, ad
             pass  # closed while we were still sending
         assert is_closed(conn)
         assert time.monotonic() - started < 2  # timeout is 0.5 s
+
+
+# Shutdown: leaving ``run_listener`` stops the listener
+
+
+@pytest.mark.parametrize("settings", [{"kafka_write_timeout_seconds": 5.0}], indirect=True)
+def test_shutdown_finishes_the_message_in_flight(
+    settings: Settings, kafka: FakeKafka, admit: bytes
+) -> None:
+    kafka.hold()
+    running = run_listener(settings, kafka)
+    address = running.__enter__()
+    stopping = threading.Thread(target=running.__exit__, args=(None, None, None), daemon=True)
+
+    with connect(address) as conn:
+        send(conn, admit)
+        assert kafka.write_started.wait(timeout=3)
+
+        stopping.start()
+        time.sleep(0.3)  # let the shutdown begin while the write is unconfirmed
+        kafka.release()
+
+        assert msa(read_ack(conn))[1:3] == ["AA", "SYN00001"]
+        assert is_closed(conn)
+
+    stopping.join(timeout=3)
+    assert not stopping.is_alive()
+    assert kafka.messages == [admit]
+
+
+def test_shutdown_does_not_wait_for_idle_connections(
+    settings: Settings, kafka: FakeKafka, admit: bytes
+) -> None:
+    running = run_listener(settings, kafka)
+    address = running.__enter__()
+    stopping = threading.Thread(target=running.__exit__, args=(None, None, None), daemon=True)
+
+    with connect(address) as conn:
+        assert_still_open(conn, admit)  # the listener has accepted the connection
+        stopping.start()
+        assert is_closed(conn)
+        stopping.join(timeout=3)
+        assert not stopping.is_alive()
