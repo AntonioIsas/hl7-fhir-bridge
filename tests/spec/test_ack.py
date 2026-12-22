@@ -3,7 +3,9 @@
 from collections.abc import Callable
 
 import pytest
+from hl7.ack import AckError, ErrorCode
 
+from hl7_fhir_bridge import ack as ack_module
 from hl7_fhir_bridge.ack import AckCode, build_ack
 
 
@@ -83,3 +85,87 @@ def test_does_not_return_patient_data(admit: bytes) -> None:
 
     assert b"MRN10001" not in ack
     assert b"Testpatient" not in ack
+
+
+# Character sets: the ACK must not depend on the encoding of the inbound message.
+
+
+def test_non_utf8_patient_data_does_not_prevent_the_ack(admit: bytes) -> None:
+    message = admit.replace(b"Testpatient", "Muñoz".encode("latin-1"))
+    assert message != admit
+
+    ack = build_ack(message, AckCode.AA)
+
+    assert field(ack, "MSA", 1) == "AA"
+    assert field(ack, "MSA", 2) == "SYN00001"
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "latin-1"])
+def test_non_ascii_facility_is_echoed_byte_for_byte(admit: bytes, encoding: str) -> None:
+    facility = "HÔSP".encode(encoding)
+    message = admit.replace(b"SYNTH_HOSP", facility)
+    assert message != admit
+
+    ack = build_ack(message, AckCode.AA)
+
+    # MSH-6. Compared as bytes, because field() only reads ASCII.
+    assert ack.split(b"\r")[0].split(b"|")[5] == facility
+
+
+# Error detail: goes in ERR, never in MSA-3, and never carries patient data.
+
+
+def test_error_detail_goes_in_err(admit: bytes) -> None:
+    error = AckError(code=ErrorCode.UNSUPPORTED_EVENT_CODE, text="Event not supported")
+
+    ack = build_ack(admit, AckCode.AR, error=error)
+
+    assert field(ack, "MSA", 1) == "AR"
+    assert field(ack, "MSA", 3) == ""
+    assert field(ack, "ERR", 3).split("^")[0] == "201"  # HL7 table 0357
+    assert field(ack, "ERR", 4) == "E"
+    assert field(ack, "ERR", 8) == "Event not supported"
+
+
+def test_no_err_segment_without_an_error(admit: bytes) -> None:
+    assert b"\rERR" not in build_ack(admit, AckCode.AA)
+
+
+def test_error_points_at_a_field_without_returning_its_value(admit: bytes) -> None:
+    error = AckError(code=ErrorCode.DATA_TYPE_ERROR, location="PID.3")
+
+    ack = build_ack(admit, AckCode.AR, error=error)
+
+    assert field(ack, "ERR", 2).startswith("PID")
+    assert b"MRN10001" not in ack
+    assert b"Testpatient" not in ack
+
+
+# Unreadable MSH: a generic AR. It takes no input, so it can't echo anything (ADR 0001, 0002).
+
+
+def test_unreadable_msh_gets_an_ar_without_a_control_id_to_echo() -> None:
+    ack = ack_module.build_unreadable_ack()
+
+    assert field(ack, "MSA", 1) == "AR"
+    assert field(ack, "MSA", 2) == ""
+
+
+def test_unreadable_msh_ack_has_a_valid_header_of_its_own() -> None:
+    ack = ack_module.build_unreadable_ack()
+
+    assert ack.startswith(b"MSH|^~\\&|")
+    assert field(ack, "MSH", 7)[:8].isdigit()
+    assert field(ack, "MSH", 9).split("^")[0] == "ACK"
+    assert field(ack, "MSH", 11) in {"P", "T", "D"}  # HL7 table 0103
+    assert field(ack, "MSH", 12).startswith("2.")
+    assert ack.endswith(b"\r")
+    assert b"\n" not in ack
+
+
+def test_unreadable_msh_acks_have_different_control_ids() -> None:
+    first = field(ack_module.build_unreadable_ack(), "MSH", 10)
+    second = field(ack_module.build_unreadable_ack(), "MSH", 10)
+
+    assert first and second
+    assert first != second

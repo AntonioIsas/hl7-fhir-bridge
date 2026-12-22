@@ -23,7 +23,7 @@ We will use `hl7` for parsing and ACKs, and write the MLLP framing ourselves (op
 
 **Parsing.** `hl7.parse` handles the HL7 edge cases. It raises `ParseException` when a message doesn't start with a valid header, which gives us the "MSH unreadable" case from ADR 0001.
 
-**ACKs.** `build_ack` wraps `Message.create_ack`. The AR for an unreadable MSH is built by hand, because `create_ack` needs a parsed message.
+**ACKs.** `build_ack` wraps `Message.create_ack`. `create_ack` needs a parsed message, so for an unreadable MSH `build_unreadable_ack` calls `build_ack` with a minimal default header and the code AR.
 
 **Framing.** Our own `MllpDecoder` takes bytes and returns complete messages, without touching the socket. The listener applies the size limit and the frame timeout.
 
@@ -38,4 +38,4 @@ We will use `hl7` for parsing and ACKs, and write the MLLP framing ourselves (op
 - **We maintain the framing code.** It's small and has its own spec tests, but bugs in it are ours.
 - **The library has no type hints.** mypy can't check how we call it.
 - **The library parses text, not bytes.** We decode the bytes before parsing, so choosing the character set (MSH-18) is our job.
-- **The unreadable-MSH reply is built by hand.** It can't echo a control ID, because there isn't one.
+- **The unreadable-MSH reply is generic.** It's built from a default header, so it can't echo a control ID or name the real sender.
