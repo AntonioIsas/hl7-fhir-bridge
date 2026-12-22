@@ -34,10 +34,13 @@ We will send the ACK only after Kafka confirms the write (option B). This lets u
 | Any other unsupported event | AR | Stays open |
 | Kafka is down, or the write isn't confirmed within 5 s | AR | Stays open |
 | MSH unacceptable: wrong version (MSH-12) or processing ID (MSH-11) | AR | Stays open |
+| MSH-10 (control ID) empty | AR with error 101 (required field missing), since the sender can't match an ACK without it | Stays open |
 | MSH unreadable | AR, best effort (no control ID to echo) | Close after replying |
 | Message over the size limit (configurable, default 1 MB), or end marker not received within 30 s of the start (configurable) | None | Close |
 
 **Timeouts.** Senders commonly wait 10 to 30 s for an ACK, so we wait at most 5 s for Kafka. That leaves time to reply before the sender gives up.
+
+**Shutdown.** When the listener stops, it finishes the message it is waiting on: it waits for Kafka, within the same 5 s, and sends the reply before closing. Idle connections close immediately. Dropping the message would also be safe, but the sender would send it again and we would store a duplicate.
 
 **Why not A.** When we reply with an ACK, we want to confirm that the message is stored.
 
