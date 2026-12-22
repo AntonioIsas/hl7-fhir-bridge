@@ -19,15 +19,11 @@ def build_ack(message: bytes, code: AckCode, error: AckError | None = None) -> b
     if it starts with a batch header (FHS or BHS) and has no MSH. For both, reply with
     ``build_unreadable_ack`` instead.
     """
-    encoding = "utf-8"
-    try:
-        hl7_msg = hl7.parse(message, encoding=encoding)
-    except UnicodeDecodeError:
-        encoding = "latin-1"
-        hl7_msg = hl7.parse(message, encoding=encoding)
+    msh = message.lstrip(b"\r\n").split(b"\r", 1)[0]
+    hl7_msg = hl7.parse(msh, encoding="latin-1")
 
     ack = hl7_msg.create_ack(code, error=error)
-    return str(ack).encode(encoding)
+    return str(ack).encode("latin-1")
 
 
 def build_unreadable_ack() -> bytes:
