@@ -1,5 +1,6 @@
 """Spec for the original-mode ACK. It describes the content, not when the ACK is sent."""
 
+import time
 from collections.abc import Callable
 
 import pytest
@@ -169,3 +170,15 @@ def test_unreadable_msh_acks_have_different_control_ids() -> None:
 
     assert first and second
     assert first != second
+
+
+def test_large_message_is_acknowledged_quickly(admit: bytes) -> None:
+    """Only the MSH matters: parsing the whole message would stall every connection."""
+    message = admit + b"OBX|1|NM|789-8^RBC^LN||4.9|10*6/uL|3.9-5.5|N|||F\r" * 19_000
+
+    started = time.perf_counter()
+    ack = build_ack(message, AckCode.AA)
+    elapsed = time.perf_counter() - started
+
+    assert field(ack, "MSA", 2) == "SYN00001"
+    assert elapsed < 0.1

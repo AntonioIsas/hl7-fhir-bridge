@@ -1,5 +1,6 @@
 """Spec for reading the MSH fields the listener decides on."""
 
+import time
 from collections.abc import Callable
 
 import pytest
@@ -54,9 +55,27 @@ def test_fields_missing_from_a_short_msh_are_empty() -> None:
 
 @pytest.mark.parametrize(
     "message",
-    [b"", b"this is not HL7\r", b"PID|1\r", b"MSH", b"BHS|^~\\&|APP\r"],
-    ids=["empty", "garbage", "no-msh", "no-separator", "batch-without-msh"],
+    [b"", b"this is not HL7\r", b"\xff\xfe", b"PID|1\r", b"MSH", b"BHS|^~\\&|APP\r"],
+    ids=["empty", "garbage", "non-utf8-garbage", "no-msh", "no-separator", "batch-without-msh"],
 )
 def test_every_unreadable_header_raises_the_same_error(message: bytes) -> None:
     with pytest.raises(UnreadableHeaderError):
         read_header(message)
+
+
+def test_batches_are_not_supported(admit: bytes) -> None:
+    """The message must start with its MSH, even if one follows the batch header."""
+    with pytest.raises(UnreadableHeaderError):
+        read_header(b"BHS|^~\\&|APP\r" + admit)
+
+
+def test_large_message_is_read_quickly(admit: bytes) -> None:
+    """Only the MSH matters: parsing the whole message would stall every connection."""
+    message = admit + b"OBX|1|NM|789-8^RBC^LN||4.9|10*6/uL|3.9-5.5|N|||F\r" * 19_000
+
+    started = time.perf_counter()
+    header = read_header(message)
+    elapsed = time.perf_counter() - started
+
+    assert header == ADMIT_HEADER
+    assert elapsed < 0.1
