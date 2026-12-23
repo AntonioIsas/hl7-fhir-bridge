@@ -3,10 +3,10 @@
 from collections.abc import Callable
 
 import pytest
-from hl7.ack import AckError, ErrorCode
+from hl7.ack import AckCode, AckError, ErrorCode
 
 from hl7_fhir_bridge import ack as ack_module
-from hl7_fhir_bridge.ack import AckCode, build_ack
+from hl7_fhir_bridge.ack import build_ack
 
 
 @pytest.fixture

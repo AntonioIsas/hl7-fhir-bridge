@@ -6,20 +6,11 @@ This module only builds the ACK. Choosing the code, and when to send it, belongs
 
 """
 
-from enum import StrEnum
-
 import hl7
+from hl7.ack import AckCode, AckError
 
 
-class AckCode(StrEnum):
-    """MSA-1 values for original-mode acknowledgment (HL7 table 0008)."""
-
-    AA = "AA"
-    AE = "AE"
-    AR = "AR"
-
-
-def build_ack(message: bytes, code: AckCode, error: hl7.ack.AckError | None = None) -> bytes:
+def build_ack(message: bytes, code: AckCode, error: AckError | None = None) -> bytes:
     """Build the unframed ACK for an inbound message, in the encoding the message was read with.
 
     ``error`` is reported in an ERR segment.
@@ -46,7 +37,7 @@ def build_unreadable_ack() -> bytes:
     is no control ID. The listener should close the connection after sending it (ADR 0001).
     """
     generic_MSH = b"MSH|^~\\&|||FHIR_BRIDGE|BRIDGE_FAC|||||P|2.5"
-    error = hl7.ack.AckError(
+    error = AckError(
         hl7.ack.ErrorCode.SEGMENT_SEQUENCE_ERROR,
         location=hl7.ack.Accessor("MSH"),
         text="Unreadable MSH segment",
