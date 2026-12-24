@@ -18,7 +18,7 @@ from hl7_fhir_bridge.ack import build_ack, build_unreadable_ack
 from hl7_fhir_bridge.config import Settings
 from hl7_fhir_bridge.header import UnreadableHeaderError, read_header
 from hl7_fhir_bridge.mllp.framing import FramingError, MllpDecoder, frame
-from hl7_fhir_bridge.producer import StoreError, store_message
+from hl7_fhir_bridge.producer import StoreError
 
 
 async def process_message(
@@ -87,8 +87,27 @@ async def process_message(
 
 class MllpListener:
     def __init__(self, config: Settings, message_store: Callable[[bytes], Awaitable[None]]) -> None:
+        self.host = config.mllp_host
+        self.port = config.mllp_port
         self.write_timeout = config.kafka_write_timeout_seconds
         self.message_store = message_store
+        self._server: asyncio.Server | None = None
+
+    async def start(self) -> tuple[str, int]:
+        """Start accepting connections and return the address bound.
+
+        With port 0 the OS picks a free port, so the address can differ from the settings.
+        """
+        self._server = await asyncio.start_server(self.on_connect, self.host, self.port)
+        host, port = self._server.sockets[0].getsockname()[:2]
+        return host, port
+
+    async def serve_forever(self) -> None:
+        """Run until cancelled. Call ``start`` first."""
+        if self._server is None:
+            raise RuntimeError("call start() first")
+        async with self._server:
+            await self._server.serve_forever()
 
     async def on_connect(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         decoder = MllpDecoder()
@@ -117,8 +136,9 @@ class MllpListener:
                 await writer.wait_closed()
 
 
-async def serve_listener(config: Settings) -> None:
-    listener = MllpListener(config, store_message)
-    srv = await asyncio.start_server(listener.on_connect, config.mllp_host, config.mllp_port)
-    async with srv:
-        await srv.serve_forever()
+async def serve_listener(
+    config: Settings, message_store: Callable[[bytes], Awaitable[None]]
+) -> None:
+    listener = MllpListener(config, message_store)
+    await listener.start()
+    await listener.serve_forever()
