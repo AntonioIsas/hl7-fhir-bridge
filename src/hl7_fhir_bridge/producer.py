@@ -7,3 +7,11 @@ Open questions:
 - Which producer settings make "written" mean durable (acks, idempotence, timeouts)?
 - What travels in the headers (correlation ID, receive time) and what in the value?
 """
+
+
+class StoreError(Exception):
+    """Error saving the message"""
+
+
+async def produce_message(message: bytes) -> None:
+    raise NotImplementedError
