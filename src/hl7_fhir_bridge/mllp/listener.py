@@ -9,13 +9,16 @@ Open questions:
 """
 
 import asyncio
+import contextlib
 from collections.abc import Awaitable, Callable
 
 from hl7.ack import AckCode, AckError, ErrorCode
 
 from hl7_fhir_bridge.ack import build_ack, build_unreadable_ack
+from hl7_fhir_bridge.config import Settings
 from hl7_fhir_bridge.header import UnreadableHeaderError, read_header
-from hl7_fhir_bridge.producer import StoreError
+from hl7_fhir_bridge.mllp.framing import FramingError, MllpDecoder, frame
+from hl7_fhir_bridge.producer import StoreError, store_message
 
 
 async def process_message(
@@ -80,3 +83,42 @@ async def process_message(
         ), False
 
     return build_ack(message, AckCode.AA), False
+
+
+class MllpListener:
+    def __init__(self, config: Settings, message_store: Callable[[bytes], Awaitable[None]]) -> None:
+        self.write_timeout = config.kafka_write_timeout_seconds
+        self.message_store = message_store
+
+    async def on_connect(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        decoder = MllpDecoder()
+
+        try:
+            while True:
+                data = await reader.read(1024)
+                if not data:
+                    break
+                for msg in decoder.feed(data):
+                    ack, close_connection = await process_message(
+                        msg, self.message_store, self.write_timeout
+                    )
+                    writer.write(frame(ack))
+                    await writer.drain()
+                    if close_connection:
+                        return
+        except FramingError:
+            print("Framing Error")
+        except ConnectionError:
+            print("Connection Error")
+        finally:
+            print("Closing connection")
+            writer.close()
+            with contextlib.suppress(ConnectionError):
+                await writer.wait_closed()
+
+
+async def serve_listener(config: Settings) -> None:
+    listener = MllpListener(config, store_message)
+    srv = await asyncio.start_server(listener.on_connect, config.mllp_host, config.mllp_port)
+    async with srv:
+        await srv.serve_forever()

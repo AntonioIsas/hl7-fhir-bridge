@@ -13,5 +13,5 @@ class StoreError(Exception):
     """Error saving the message"""
 
 
-async def produce_message(message: bytes) -> None:
+async def store_message(message: bytes) -> None:
     raise NotImplementedError
