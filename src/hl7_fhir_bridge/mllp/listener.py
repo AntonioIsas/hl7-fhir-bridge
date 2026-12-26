@@ -89,6 +89,7 @@ class MllpListener:
     def __init__(self, config: Settings, message_store: Callable[[bytes], Awaitable[None]]) -> None:
         self.host = config.mllp_host
         self.port = config.mllp_port
+        self.message_limit = config.mllp_max_message_bytes
         self.write_timeout = config.kafka_write_timeout_seconds
         self.message_store = message_store
         self._server: asyncio.Server | None = None
@@ -118,6 +119,8 @@ class MllpListener:
                 if not data:
                     break
                 for msg in decoder.feed(data):
+                    if len(msg) > self.message_limit:
+                        return
                     ack, close_connection = await process_message(
                         msg, self.message_store, self.write_timeout
                     )
@@ -125,12 +128,13 @@ class MllpListener:
                     await writer.drain()
                     if close_connection:
                         return
+                if decoder.message_size() > self.message_limit:
+                    return
         except FramingError:
             print("Framing Error")
         except ConnectionError:
             print("Connection Error")
         finally:
-            print("Closing connection")
             writer.close()
             with contextlib.suppress(ConnectionError):
                 await writer.wait_closed()
