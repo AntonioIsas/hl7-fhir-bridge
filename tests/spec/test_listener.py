@@ -75,6 +75,14 @@ def with_type(message: bytes, message_type: bytes) -> bytes:
     return message.replace(ADMIT_TYPE, message_type)
 
 
+def padded(message: bytes, size: int) -> bytes:
+    """Pad a message to exactly ``size`` bytes with an extra segment."""
+    filler = b"ZZZ|"
+    result = message + filler + b"x" * (size - len(message) - len(filler) - 1) + b"\r"
+    assert len(result) == size
+    return result
+
+
 @pytest.fixture
 def admit(load_hl7: LoadHl7) -> bytes:
     return load_hl7("adt_a01_admit.hl7")
@@ -177,13 +185,25 @@ def test_idle_connection_stays_open(address: Address, admit: bytes) -> None:
 def test_message_at_the_size_limit_is_accepted(
     address: Address, kafka: FakeKafka, admit: bytes
 ) -> None:
-    filler = b"ZZZ|"
-    padding = 1024 - len(admit) - len(filler) - 1
-    message = admit + filler + b"x" * padding + b"\r"
-    assert len(message) == 1024
+    message = padded(admit, 1024)
 
     with connect(address) as conn:
         assert_still_open(conn, message)
+
+    assert kafka.messages == [message]
+
+
+def test_split_end_marker_does_not_count_towards_the_size_limit(
+    address: Address, kafka: FakeKafka, admit: bytes
+) -> None:
+    """Until its <CR> arrives, the <FS> of the end marker looks like part of the message."""
+    message = padded(admit, 1024)
+
+    with connect(address) as conn:
+        conn.sendall(VT + message + END[:1])
+        time.sleep(0.1)  # let the listener read this part on its own
+        conn.sendall(END[1:])
+        assert msa(read_ack(conn))[1] == "AA"
 
     assert kafka.messages == [message]
 
@@ -289,6 +309,17 @@ def test_message_over_the_size_limit_closes_the_connection(
 ) -> None:
     with connect(address) as conn:
         conn.sendall(VT + b"MSH|" + b"x" * 2048)  # limit is 1024 bytes; no end marker
+        assert is_closed(conn, wait=2)
+
+    assert kafka.messages == []
+
+
+def test_complete_message_over_the_size_limit_closes_the_connection(
+    address: Address, kafka: FakeKafka, admit: bytes
+) -> None:
+    """One byte over, with its end marker: it must not be stored or answered."""
+    with connect(address) as conn:
+        send(conn, padded(admit, 1025))
         assert is_closed(conn, wait=2)
 
     assert kafka.messages == []

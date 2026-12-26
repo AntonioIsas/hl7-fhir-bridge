@@ -32,6 +32,13 @@ class MllpDecoder:
         self.current_msg = bytearray()
         self.msg_started = False
 
+    def message_size(self) -> int:
+        """Size of the unfinished message."""
+
+        if self.current_msg.endswith(b"\x1c"):
+            return len(self.current_msg)-1
+        return len(self.current_msg)
+
     def feed(self, data: bytes) -> list[bytes]:
         """Consume bytes and return the payloads of any frames completed by them, in order."""
         msg_list: list[bytes] = []
