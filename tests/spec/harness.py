@@ -1,10 +1,13 @@
 """Listener spec harness: a fake Kafka, and the adapter that starts the listener."""
 
+import asyncio
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 
 from hl7_fhir_bridge.config import Settings
+from hl7_fhir_bridge.mllp.listener import MllpListener
+from hl7_fhir_bridge.producer import StoreError
 
 Address = tuple[str, int]
 
@@ -44,14 +47,25 @@ class FakeKafka:
 
 @contextmanager
 def run_listener(settings: Settings, kafka: FakeKafka) -> Iterator[Address]:
-    """Start the listener in the background, yield the address it listens on, stop it on exit.
+    """Start the listener in the background, yield the address it listens on, stop it on exit."""
 
-    Write this adapter once the listener exists:
-    - Bind to ``settings.mllp_host`` and ``settings.mllp_port``. The port is 0, so the OS picks
-      a free one; yield the address actually bound.
-    - Store messages with ``kafka.write``, wrapped to fit your producer's interface. It returns
-      when the write is confirmed and raises when it fails.
-    - Take the limits from ``settings``; the tests use small values to run quickly.
-    """
-    raise NotImplementedError("start the listener here")
-    yield  # unreachable until implemented; makes this a generator
+    async def store(message: bytes) -> None:
+        try:
+            await asyncio.to_thread(kafka.write, message)
+        except KafkaUnavailableError as err:
+            raise StoreError() from err
+        return
+
+    listener = MllpListener(settings, store)
+
+    loop = asyncio.new_event_loop()
+    thread = threading.Thread(target=loop.run_forever, daemon=True)
+    thread.start()
+
+    try:
+        future = asyncio.run_coroutine_threadsafe(listener.start(), loop)
+        host, port = future.result(timeout=3)
+        yield host, port
+    finally:
+        loop.call_soon_threadsafe(loop.stop)
+        thread.join(timeout=3)
