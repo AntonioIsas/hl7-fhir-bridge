@@ -24,7 +24,7 @@ Each connection runs as its own coroutine. It reads from the stream, passes the 
 
 **Kafka producer.** `confluent-kafka` confirms writes through callbacks, so they have to be connected to the event loop. We will use the regular `Producer` with a poll thread. A background thread polls the producer, and each confirmation resolves an asyncio future through `loop.call_soon_threadsafe`.
 
-**Why not `AIOProducer`.** It returns a future directly, but it can't send headers, and we need them for the correlation ID and receive time. Putting those in an envelope around the message would mean `hl7.raw` no longer holds the bytes exactly as the sender sent them, which we want for replay and debugging. By default it also holds messages back to batch them (1,000 messages or 1 s of inactivity), which would delay every ACK.
+**Why not `AIOProducer`.** It returns a future directly, but it can't send headers, and we need them for the correlation ID (ADR 0004). Putting it in an envelope around the message would mean `hl7.raw` no longer holds the bytes exactly as the sender sent them, which we want for replay and debugging. By default it also holds messages back to batch them (1,000 messages or 1 s of inactivity), which would delay every ACK.
 
 ## Tradeoffs
 

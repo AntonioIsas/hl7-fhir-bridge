@@ -19,9 +19,12 @@ up: ## Start the local stack, wait until ready, create topics
 		|| { echo "HAPI did not become ready; see 'make logs'"; exit 1; }
 	@$(MAKE) --no-print-directory topics
 
+# Never compacted (ADR 0004). The broker's default size limit leaves no room for the key and headers
+# of a 1 MiB message. Existing topics keep their old settings: run `make reset` to apply these.
 topics: ## Create the Kafka topics if they don't exist
 	$(COMPOSE) exec -T kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 \
-		--create --if-not-exists --topic hl7.raw --partitions 3 --replication-factor 1
+		--create --if-not-exists --topic hl7.raw --partitions 3 --replication-factor 1 \
+		--config cleanup.policy=delete --config max.message.bytes=2097152
 
 down: ## Stop the stack, keep its data
 	$(COMPOSE) down

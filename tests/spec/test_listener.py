@@ -440,7 +440,8 @@ def test_shutdown_finishes_only_the_current_message(
     settings: Settings, kafka: FakeKafka, admit: bytes
 ) -> None:
     """Messages waiting behind it in the same read were never acknowledged, so they are dropped."""
-    first = admit.split(b"\r")[0] + b"\r"  # only the MSH, so both messages fit in one read
+    msh = admit.split(b"\r")[0]
+    first = msh + b"\rPID|1||MRN10001^^^SYNTH_HOSP^MR\r"  # short, so both fit in one read
     second = first.replace(b"SYN00001", b"SYN00002")
     kafka.hold()
     running = run_listener(settings, kafka)

@@ -1,17 +1,35 @@
 """Publish raw HL7 messages to the ``hl7.raw`` topic.
 
-Not started.
-
-Open questions:
-- Message key: what keeps one patient's events in order, and is it known before parsing?
-- Which producer settings make "written" mean durable (acks, idempotence, timeouts)?
-- What travels in the headers (correlation ID, receive time) and what in the value?
+Not started. Decided in ``docs/adr/0003-asyncio-listener.md`` (threads and callbacks) and
+``docs/adr/0004-kafka-key-and-headers.md`` (key and headers).
+Expected behaviour: ``tests/spec/test_producer.py``.
 """
+
+from hl7_fhir_bridge.config import Settings
 
 
 class StoreError(Exception):
     """Error saving the message"""
 
 
-async def store_message(message: bytes) -> None:
+def producer_config(settings: Settings) -> dict[str, str | int | float | bool]:
+    """Return the ``confluent_kafka.Producer`` configuration."""
     raise NotImplementedError
+
+
+class MessageProducer:
+    """Create it, and use it, inside a running event loop."""
+
+    def __init__(self, settings: Settings) -> None:
+        raise NotImplementedError
+
+    async def store(self, message: bytes, key: bytes, correlation_id: str) -> None:
+        """Return once Kafka confirms the write.
+
+        Raises ``StoreError`` for every way Kafka can fail to store the message.
+        """
+        raise NotImplementedError
+
+    async def close(self) -> None:
+        """Wait for pending writes, then stop the poll thread."""
+        raise NotImplementedError
