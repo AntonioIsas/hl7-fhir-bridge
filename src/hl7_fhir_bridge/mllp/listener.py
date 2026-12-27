@@ -94,6 +94,9 @@ class MllpListener:
         self.write_timeout = config.kafka_write_timeout_seconds
         self.message_store = message_store
         self._server: asyncio.Server | None = None
+        self._stopping: bool = False
+        self._running_tasks: set[asyncio.Task[None]] = set()
+        self._reading_tasks: set[asyncio.Task[None]] = set()
 
     async def start(self) -> tuple[str, int]:
         """Start accepting connections and return the address bound.
@@ -103,6 +106,17 @@ class MllpListener:
         self._server = await asyncio.start_server(self.on_connect, self.host, self.port)
         host, port = self._server.sockets[0].getsockname()[:2]
         return host, port
+
+    async def stop(self) -> None:
+        if self._server is None:
+            return
+
+        self._stopping = True
+        self._server.close()
+        for task in self._reading_tasks:
+            task.cancel()
+        if self._running_tasks:
+            await asyncio.wait(self._running_tasks)
 
     async def serve_forever(self) -> None:
         """Run until cancelled. Call ``start`` first."""
@@ -114,10 +128,17 @@ class MllpListener:
     async def on_connect(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         decoder = MllpDecoder()
         deadline = None
+        current_task = asyncio.current_task()
+        assert current_task is not None
+        self._running_tasks.add(current_task)
         try:
-            while True:
+            while not self._stopping:
                 async with asyncio.timeout_at(deadline):
-                    data = await reader.read(1024)
+                    try:
+                        self._reading_tasks.add(current_task)
+                        data = await reader.read(1024)
+                    finally:
+                        self._reading_tasks.remove(current_task)
                 if not data:
                     break
 
@@ -151,6 +172,7 @@ class MllpListener:
             writer.close()
             with contextlib.suppress(ConnectionError):
                 await writer.wait_closed()
+            self._running_tasks.remove(current_task)
 
 
 async def serve_listener(
