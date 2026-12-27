@@ -2,7 +2,7 @@
 
 Event-driven HL7 v2 → FHIR bridge in Python: MLLP, Kafka, HAPI FHIR, dead-letter queue and replay. Synthetic data only.
 
-**Status:** early development. The local stack, fixtures and spec tests are in place; the bridge itself is not implemented yet, so the spec tests fail.
+**Status:** early development. The MLLP listener works and is covered by the spec tests: framing, ACK/NACK, size and time limits, and graceful shutdown. It is tested against a fake Kafka; the real producer, the consumer and the FHIR mapping are not implemented yet, so the bridge does not run end to end.
 
 ## Architecture (target)
 

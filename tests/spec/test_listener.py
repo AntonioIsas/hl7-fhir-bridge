@@ -435,6 +435,34 @@ def test_shutdown_finishes_the_message_in_flight(
     assert kafka.messages == [admit]
 
 
+@pytest.mark.parametrize("settings", [{"kafka_write_timeout_seconds": 5.0}], indirect=True)
+def test_shutdown_finishes_only_the_current_message(
+    settings: Settings, kafka: FakeKafka, admit: bytes
+) -> None:
+    """Messages waiting behind it in the same read were never acknowledged, so they are dropped."""
+    first = admit.split(b"\r")[0] + b"\r"  # only the MSH, so both messages fit in one read
+    second = first.replace(b"SYN00001", b"SYN00002")
+    kafka.hold()
+    running = run_listener(settings, kafka)
+    address = running.__enter__()
+    stopping = threading.Thread(target=running.__exit__, args=(None, None, None), daemon=True)
+
+    with connect(address) as conn:
+        conn.sendall(VT + first + END + VT + second + END)
+        assert kafka.write_started.wait(timeout=3)
+
+        stopping.start()
+        time.sleep(0.3)  # let the shutdown begin while the first write is unconfirmed
+        kafka.release()
+
+        assert msa(read_ack(conn))[1:3] == ["AA", "SYN00001"]
+        assert is_closed(conn)
+
+    stopping.join(timeout=3)
+    assert not stopping.is_alive()
+    assert kafka.messages == [first]
+
+
 def test_shutdown_does_not_wait_for_idle_connections(
     settings: Settings, kafka: FakeKafka, admit: bytes
 ) -> None:
