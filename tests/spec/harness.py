@@ -67,5 +67,6 @@ def run_listener(settings: Settings, kafka: FakeKafka) -> Iterator[Address]:
         host, port = future.result(timeout=3)
         yield host, port
     finally:
+        asyncio.run_coroutine_threadsafe(listener.stop(), loop).result(timeout=8)
         loop.call_soon_threadsafe(loop.stop)
         thread.join(timeout=3)
