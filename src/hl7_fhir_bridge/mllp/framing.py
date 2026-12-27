@@ -36,7 +36,7 @@ class MllpDecoder:
         """Size of the unfinished message."""
 
         if self.current_msg.endswith(b"\x1c"):
-            return len(self.current_msg)-1
+            return len(self.current_msg) - 1
         return len(self.current_msg)
 
     def feed(self, data: bytes) -> list[bytes]:

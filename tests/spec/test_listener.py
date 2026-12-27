@@ -362,6 +362,51 @@ def test_frame_timeout_counts_from_the_start_of_the_message(address: Address, ad
         assert time.monotonic() - started < 2  # timeout is 0.5 s
 
 
+@pytest.mark.parametrize("settings", [{"mllp_frame_timeout_seconds": 1.0}], indirect=True)
+def test_each_message_gets_its_own_frame_timeout(
+    address: Address, kafka: FakeKafka, admit: bytes, load_hl7: LoadHl7
+) -> None:
+    """One read ends a message and starts the next, which must not inherit its deadline."""
+    update = load_hl7("adt_a08_update.hl7")
+
+    with connect(address) as conn:
+        conn.sendall(VT + admit[:50])
+        time.sleep(0.6)
+        conn.sendall(admit[50:] + END + VT + update[:50])
+        time.sleep(0.6)  # 1.2 s after the first message started, 0.6 s after the second
+        conn.sendall(update[50:] + END)
+
+        replies = read_ack(conn)
+        if b"SYN00002" not in replies:  # both replies can arrive in one read
+            replies += read_ack(conn)
+
+    assert b"MSA|AA|SYN00001" in replies
+    assert b"MSA|AA|SYN00002" in replies
+    assert kafka.messages == [admit, update]
+
+
+def test_message_started_in_the_same_read_can_time_out(
+    address: Address, kafka: FakeKafka, admit: bytes
+) -> None:
+    with connect(address) as conn:
+        conn.sendall(VT + admit + END + VT + admit[:50])  # the second never ends
+        assert msa(read_ack(conn))[1] == "AA"
+        assert is_closed(conn, wait=2)  # timeout is 0.5 s
+
+    assert kafka.messages == [admit]
+
+
+def test_frame_timeout_stops_when_the_message_is_complete(address: Address, admit: bytes) -> None:
+    with connect(address) as conn:
+        conn.sendall(VT + admit[:50])
+        time.sleep(0.1)  # let the listener read this part on its own
+        conn.sendall(admit[50:] + END)
+        assert msa(read_ack(conn))[1] == "AA"
+
+        time.sleep(1.0)  # idle for twice the frame timeout
+        assert_still_open(conn, admit)
+
+
 # Shutdown: leaving ``run_listener`` stops the listener
 
 
