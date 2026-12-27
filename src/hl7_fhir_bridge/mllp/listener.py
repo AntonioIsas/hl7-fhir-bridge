@@ -108,6 +108,12 @@ class MllpListener:
         return host, port
 
     async def stop(self) -> None:
+        """Stop accepting connections, and return once the open ones have closed (ADR 0001).
+
+        Connections waiting to read close immediately, even with a message half received: it was
+        never acknowledged, so the sender will resend it. A message being processed gets its reply
+        first.
+        """
         if self._server is None:
             return
 
@@ -156,7 +162,7 @@ class MllpListener:
                     )
                     writer.write(frame(ack))
                     await writer.drain()
-                    if close_connection:
+                    if close_connection or self._stopping:
                         return
 
                 if decoder.message_size() > self.message_limit:
