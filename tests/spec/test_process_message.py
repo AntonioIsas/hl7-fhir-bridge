@@ -27,8 +27,7 @@ class FakeStore:
         self.error = error
         self.delay = delay
 
-    # The defaults only keep the older tests running until process_message passes these.
-    async def __call__(self, message: bytes, key: bytes = b"", correlation_id: str = "") -> None:
+    async def __call__(self, message: bytes, key: bytes, correlation_id: str) -> None:
         await asyncio.sleep(self.delay)
         if self.error:
             raise self.error

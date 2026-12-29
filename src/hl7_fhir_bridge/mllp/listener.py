@@ -10,7 +10,7 @@ Open questions:
 
 import asyncio
 import contextlib
-from collections.abc import Awaitable, Callable
+import uuid
 
 from hl7.ack import AckCode, AckError, ErrorCode
 
@@ -18,13 +18,16 @@ from hl7_fhir_bridge.ack import build_ack, build_unreadable_ack
 from hl7_fhir_bridge.config import Settings
 from hl7_fhir_bridge.header import UnreadableHeaderError, read_header
 from hl7_fhir_bridge.mllp.framing import FramingError, MllpDecoder, frame
-from hl7_fhir_bridge.producer import StoreError
+from hl7_fhir_bridge.patient_key import MissingPatientKeyError, read_patient_key
+from hl7_fhir_bridge.producer import MessageStore, StoreError
 
 
 async def process_message(
-    message: bytes, store_message: Callable[[bytes], Awaitable[None]], timeout_seconds: float
+    message: bytes, store_message: MessageStore, timeout_seconds: float
 ) -> tuple[bytes, bool]:
     """Returns the ACK, and whether to close the connection after sending it."""
+
+    correlation_id = str(uuid.uuid4())
 
     try:
         header = read_header(message)
@@ -67,8 +70,15 @@ async def process_message(
 
     if not error:
         try:
+            patient_key = read_patient_key(message)
             async with asyncio.timeout(timeout_seconds):
-                await store_message(message)
+                await store_message(message, patient_key, correlation_id)
+        except MissingPatientKeyError:
+            error = AckError(
+                code=ErrorCode.REQUIRED_FIELD_MISSING,
+                text=ErrorCode.REQUIRED_FIELD_MISSING.text,
+                location="PID-3",
+            )
         except (TimeoutError, StoreError):
             error = AckError(
                 code=ErrorCode.APPLICATION_INTERNAL_ERROR,
@@ -86,7 +96,7 @@ async def process_message(
 
 
 class MllpListener:
-    def __init__(self, config: Settings, message_store: Callable[[bytes], Awaitable[None]]) -> None:
+    def __init__(self, config: Settings, message_store: MessageStore) -> None:
         self.host = config.mllp_host
         self.port = config.mllp_port
         self.message_limit = config.mllp_max_message_bytes
@@ -181,9 +191,7 @@ class MllpListener:
             self._running_tasks.remove(current_task)
 
 
-async def serve_listener(
-    config: Settings, message_store: Callable[[bytes], Awaitable[None]]
-) -> None:
+async def serve_listener(config: Settings, message_store: MessageStore) -> None:
     listener = MllpListener(config, message_store)
     await listener.start()
     await listener.serve_forever()

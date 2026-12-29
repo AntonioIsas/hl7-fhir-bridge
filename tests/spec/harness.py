@@ -49,8 +49,7 @@ class FakeKafka:
 def run_listener(settings: Settings, kafka: FakeKafka) -> Iterator[Address]:
     """Start the listener in the background, yield the address it listens on, stop it on exit."""
 
-    # The defaults only keep the older tests running until the listener passes these.
-    async def store(message: bytes, key: bytes = b"", correlation_id: str = "") -> None:
+    async def store(message: bytes, key: bytes, correlation_id: str) -> None:
         try:
             await asyncio.to_thread(kafka.write, message)
         except KafkaUnavailableError as err:

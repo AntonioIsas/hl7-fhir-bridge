@@ -5,7 +5,11 @@ Not started. Decided in ``docs/adr/0003-asyncio-listener.md`` (threads and callb
 Expected behaviour: ``tests/spec/test_producer.py``.
 """
 
+from collections.abc import Awaitable, Callable
+
 from hl7_fhir_bridge.config import Settings
+
+type MessageStore = Callable[[bytes, bytes, str], Awaitable[None]]
 
 
 class StoreError(Exception):
