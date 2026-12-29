@@ -166,9 +166,8 @@ def test_each_receipt_gets_its_own_correlation_id(admit: bytes) -> None:
     [
         (PATIENT_ID, b""),
         (b"\rPID|", b"\rZZZ|"),
-        (b"SYNTH_HOSP", b""),  # neither PID-3.4 nor MSH-4 says who issued the ID
     ],
-    ids=["empty-pid-3", "no-pid-segment", "no-issuer"],
+    ids=["empty-pid-3", "no-pid-segment"],
 )
 def test_message_without_a_patient_key_is_rejected(admit: bytes, old: bytes, new: bytes) -> None:
     message = admit.replace(old, new)

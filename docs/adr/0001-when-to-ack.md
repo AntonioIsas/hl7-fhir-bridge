@@ -37,7 +37,7 @@ We will send the ACK only after Kafka confirms the write (option B). This lets u
 | Version (MSH-12) not accepted | AR with error 203 (unsupported version ID) | Stays open |
 | Processing ID (MSH-11) not accepted | AR with error 202 (unsupported processing ID) | Stays open |
 | MSH-10 (control ID) empty | AR with error 101 (required field missing), since the sender can't match an ACK without it | Stays open |
-| No usable patient ID in PID-3, or no issuer for it (ADR 0004) | AR with error 101 (required field missing), since we can't choose a Kafka key without it | Stays open |
+| No usable patient ID in PID-3 (ADR 0004) | AR with error 101 (required field missing), since we can't choose a Kafka key without it | Stays open |
 | MSH unreadable | AR, best effort (no control ID to echo) | Close after replying |
 | Message over the size limit (configurable, default 1 MB), or end marker not received within 30 s of the start (configurable) | None | Close |
 

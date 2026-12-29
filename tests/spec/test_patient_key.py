@@ -48,6 +48,9 @@ def test_same_id_from_another_issuer_is_another_key(admit: bytes) -> None:
         (b"^^^SYNTH_HOSP^MR~900^^^SYNTH_GOV^SS", b"SYNTH_GOV|900"),
         (b"^^^SYNTH_HOSP^MR~" + PATIENT_ID, KEY),
         (b"900~" + PATIENT_ID, KEY),
+        (b"900^^^SYNTH_GOV", b"SYNTH_GOV|900"),
+        (b"900~800", b"SYNTH_HOSP|900"),
+        (b'""^^^SYNTH_HOSP^MR~900^^^SYNTH_GOV^SS', b"SYNTH_GOV|900"),
     ],
     ids=[
         "mr-first",
@@ -57,6 +60,9 @@ def test_same_id_from_another_issuer_is_another_key(admit: bytes) -> None:
         "mr-with-an-empty-id-does-not-count",
         "second-mr-if-the-first-is-empty",
         "repetition-without-a-type",
+        "only-id-has-no-type",
+        "plain-ids-take-the-first",
+        "mr-with-a-null-id-does-not-count",
     ],
 )
 def test_chooses_the_repetition(admit: bytes, pid3: bytes, key: bytes) -> None:
@@ -66,18 +72,30 @@ def test_chooses_the_repetition(admit: bytes, pid3: bytes, key: bytes) -> None:
 # Who issued the ID
 
 
-@pytest.mark.parametrize("pid3", [b"MRN10001^^^^MR", b"MRN10001"], ids=["empty", "absent"])
+@pytest.mark.parametrize(
+    "pid3",
+    [b"MRN10001^^^^MR", b"MRN10001", b'MRN10001^^^""^MR'],
+    ids=["empty", "absent", "hl7-null"],
+)
 def test_sending_facility_replaces_a_missing_issuer(admit: bytes, pid3: bytes) -> None:
     message = with_pid3(admit, pid3).replace(b"|SYNTH_HOSP|", b"|SENDING_FAC|", 1)
 
     assert read_patient_key(message) == b"SENDING_FAC|MRN10001"
 
 
-def test_no_issuer_and_no_sending_facility_is_an_error(admit: bytes) -> None:
-    message = with_pid3(admit, b"MRN10001^^^^MR").replace(b"|SYNTH_HOSP|", b"||", 1)
+@pytest.mark.parametrize("pid3", [b"MRN10001^^^^MR", b"MRN10001"], ids=["typed", "plain"])
+def test_id_alone_is_the_key_without_issuer_or_sending_facility(admit: bytes, pid3: bytes) -> None:
+    """Both fields are optional in HL7 2.5, so the message is still valid."""
+    message = with_pid3(admit, pid3).replace(b"|SYNTH_HOSP|", b"||", 1)
 
-    with pytest.raises(MissingPatientKeyError):
-        read_patient_key(message)
+    assert read_patient_key(message) == b"MRN10001"
+
+
+@pytest.mark.parametrize("facility", [b" ", b'""'], ids=["blank", "hl7-null"])
+def test_empty_sending_facility_is_not_an_issuer(admit: bytes, facility: bytes) -> None:
+    message = with_pid3(admit, b"MRN10001").replace(b"|SYNTH_HOSP|", b"|" + facility + b"|", 1)
+
+    assert read_patient_key(message) == b"MRN10001"
 
 
 # No usable ID
@@ -123,6 +141,13 @@ def test_uses_the_delimiters_the_message_declares(admit: bytes) -> None:
 
 def test_pid_inside_another_segment_is_ignored(admit: bytes) -> None:
     message = admit.replace(b"\rPID|", b"\rZZZ|PID|1||WRONG^^^SYNTH_HOSP^MR\rPID|")
+    assert message != admit
+
+    assert read_patient_key(message) == KEY
+
+
+def test_segment_whose_name_starts_with_pid_is_ignored(admit: bytes) -> None:
+    message = admit.replace(b"\rPID|", b"\rPIDX|1||WRONG^^^SYNTH_HOSP^MR\rPID|")
     assert message != admit
 
     assert read_patient_key(message) == KEY
